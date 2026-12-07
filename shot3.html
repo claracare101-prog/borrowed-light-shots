@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Borrowed Light — shot harness (NOT the entry)</title>
+<style>body{margin:0;background:#000;color:#fff;font:14px monospace}iframe{width:1280px;height:720px;border:0;display:block;background:#fff}#log{white-space:pre-wrap;padding:8px}</style>
+<script>try{localStorage.clear();}catch(e){}</script>
+</head><body>
+<iframe id="f" src="standalone.html"></iframe>
+<pre id="log">harness starting — fresh game (localStorage cleared)</pre>
+<script>
+const log=m=>{document.getElementById('log').textContent+='\n'+m;};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const F=()=>document.getElementById('f');
+const D=()=>F().contentDocument;
+function clickAct(act){
+  const el=D().querySelector('[data-act="'+act+'"]');
+  if(!el){log('MISS '+act);return false;}
+  el.click();log('clicked '+act);return true;
+}
+async function shot(name){
+  await sleep(700);
+  const doc=D();
+  const clone=doc.documentElement.cloneNode(true);
+  // Nested data-URI SVGs referenced via <image> taint the canvas when drawn:
+  // inline their content as a <g> instead (same coordinate space here).
+  clone.querySelectorAll('image').forEach(im=>{
+    const href=im.getAttribute('href')||'';
+    if(!href.startsWith('data:image/svg+xml'))return;
+    try{
+      const txt=atob(href.split(',')[1]||'');
+      const parsed=new DOMParser().parseFromString(txt,'image/svg+xml');
+      if(parsed.querySelector('parsererror'))return;
+      const g=doc.createElementNS('http://www.w3.org/2000/svg','g');
+      const x=+im.getAttribute('x')||0,y=+im.getAttribute('y')||0;
+      const w=+im.getAttribute('width')||0,h=+im.getAttribute('height')||0;
+      const vb=(parsed.documentElement.getAttribute('viewBox')||('0 0 '+w+' '+h)).split(/\s+/).map(Number);
+      g.setAttribute('transform','translate('+x+' '+y+') scale('+(w/(vb[2]||w))+' '+(h/(vb[3]||h))+')');
+      Array.from(parsed.documentElement.childNodes).forEach(n=>g.appendChild(doc.importNode(n,true)));
+      im.replaceWith(g);
+    }catch(e){log('inline image failed: '+e.message);}
+  });
+  clone.querySelectorAll('script').forEach(s=>s.remove());
+  const xml=new XMLSerializer().serializeToString(clone);
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><foreignObject width="100%" height="100%">'+xml+'</foreignObject></svg>';
+  const url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml;charset=utf-8'}));
+  const img=new Image();
+  await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(new Error('img load failed'));img.src=url;});
+  const c=document.createElement('canvas');c.width=1280;c.height=720;
+  c.getContext('2d').drawImage(img,0,0,1280,720);
+  URL.revokeObjectURL(url);
+  const blob=await new Promise(res=>c.toBlob(res,'image/jpeg',0.8));
+  log(name+': '+(blob?blob.size+' bytes':'FAILED (tainted canvas?)'));
+  if(!blob)return false;
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.appendChild(a);a.click();a.remove();
+  await sleep(400);return true;
+}
+(async()=>{
+  try{
+    for(let i=0;i<40;i++){await sleep(500);const d=D();if(d&&d.querySelector('#scene svg'))break;}
+    await sleep(800);
+    log('game loaded, msg: '+(D().querySelector('#message')||{}).textContent);
+    await shot('01-cover.jpg');
+    clickAct('borrow:gear');await shot('02-borrowed.jpg');
+    clickAct('dock:C');await shot('03-lamp.jpg');
+    clickAct('dock:B');clickAct('borrow:gear');clickAct('target:sorter');clickAct('crank');
+    await shot('04-progress.jpg');
+    log('DONE — check Downloads for 01-cover.jpg 02-borrowed.jpg 03-lamp.jpg 04-progress.jpg (each must be <= 262144 bytes)');
+  }catch(e){log('HARNESS ERROR: '+(e&&e.message));}
+})();
+</script>
+</body></html>
